@@ -63,7 +63,7 @@ public interface IBookService
     Task<int?> GetPageForFile(string filePath, string epubFile);
     Task<string?> GetFileForPage(string filePath, int page);
     Task<IDictionary<int, int>?> GetWordCountsPerPage(string bookFilePath, CancellationToken ct = default);
-    Task<int> GetWordCountBetweenXPaths(string bookFilePath, string startXpath, int startPage, string endXpath, int endPage, CancellationToken ct = default);
+    Task<int> GetWordCountBetweenXPaths(string bookFilePath, string startXpath, int startPage, string endXpath, int endPage, string language, CancellationToken ct = default);
     Task<string> CopyImageToTempFromBook(int chapterId, BookmarkDto bookmarkDto, string cachedBookPath, CancellationToken ct = default);
     Task<BookResourceResultDto> GetResourceAsync(string bookFilePath, string requestedKey, CancellationToken ct = default);
     Task<(HtmlDocument?, int)> GetDocumentAsync(string filePath, string fileRef, int? filePos);

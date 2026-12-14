@@ -1154,10 +1154,11 @@ public partial class BookService(
     /// <param name="startPage">Page number of starting xpath</param>
     /// <param name="endXpath"></param>
     /// <param name="endPage">Page number of ending xpath</param>
+    /// <param name="language">Language code used to estimate words from characters</param>
     /// <param name="ct"></param>
     /// <returns></returns>
     public async Task<int> GetWordCountBetweenXPaths(string bookFilePath, string startXpath, int startPage,
-        string endXpath, int endPage, CancellationToken ct = default)
+        string endXpath, int endPage, string language, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(endXpath)) return 0;
         if (endPage < startPage) return 0;
@@ -1249,7 +1250,7 @@ public partial class BookService(
             return 0;
         }
 
-        return WordCountAnalyzerService.GetWordCount(totalCharacters);
+        return WordCountAnalyzerService.GetWordCount(totalCharacters, language);
     }
 
     /// <summary>

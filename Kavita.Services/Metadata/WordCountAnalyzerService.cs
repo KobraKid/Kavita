@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -90,7 +91,7 @@ public class WordCountAnalyzerService(
                                 await eventHub.SendMessageAsync(MessageFactory.NotificationProgress,
                                     MessageFactory.WordCountAnalyzerProgressEvent(series.LibraryId, progress,
                                         ProgressEventType.Updated, filePath));
-                                sum += await GetWordCountFromHtml(bookPage, filePath);
+                                sum += await GetWordCountFromHtml(bookPage, filePath, series.Metadata.Language);
                                 pageCounter++;
                             }
 
@@ -155,7 +156,7 @@ public class WordCountAnalyzerService(
                !FolderChangeCheck.IsSameWriteTime(file.AnalyzedFileWriteTimeUtc.Value, sourceFile.LastWriteTimeUtc);
     }
 
-    private async Task<int> GetWordCountFromHtml(EpubLocalTextContentFileRef bookFile, string filePath)
+    private async Task<int> GetWordCountFromHtml(EpubLocalTextContentFileRef bookFile, string filePath, string language)
     {
         try
         {
@@ -163,8 +164,8 @@ public class WordCountAnalyzerService(
             doc.LoadHtml(await bookFile.ReadContentAsync());
 
             var textNodes = doc.DocumentNode.SelectNodes("//body//text()[not(parent::script)]");
-            var characterCount =  textNodes?.Sum(node => node.InnerText.Count(char.IsLetter)) ?? 0;
-            return GetWordCount(characterCount);
+            var characterCount =  textNodes?.Sum(node => new StringInfo(node.InnerText).LengthInTextElements) ?? 0;
+            return GetWordCount(characterCount, language);
         }
         catch (EpubContentException ex)
         {
@@ -175,10 +176,49 @@ public class WordCountAnalyzerService(
         }
     }
 
-    public static int GetWordCount(int characterCount)
+    public static int GetWordCount(int characterCount, string language)
     {
         if (characterCount == 0) return 0;
-        return characterCount / AverageCharactersPerWord;
+        return (int)(characterCount / GetCharactersPerWord(language));
+    }
+
+    /// <summary>
+    /// Characters per word for the given language.
+    /// </summary>
+    /// <remarks>
+    /// Trauzettel-Klosinski, Susanne & Dietz, Klaus. (2012).
+    /// Standardized Assessment of Reading Performance: The New International Reading Speed Texts IReST.
+    /// Investigative Opthalmology & Visual Science. 53. 5452. 10.1167/iovs.11-8284.
+    ///
+    /// Table 2. Reading Speeds per Minute Expressed in Four Units for Each of 17 Languages
+    ///
+    /// This function returns the value of column 6 (Characters/Min) divided by column 4 (Words/Min).
+    /// </remarks>
+    /// <param name="language">The language of the book</param>
+    /// <returns>The number of characters per word for the language</returns>
+    public static double GetCharactersPerWord(string language)
+    {
+        return language switch
+        {
+            "ar" => 4.43,
+            "zh" => 1.61,
+            "nl" => 4.84,
+            "en" => 4.33,
+            "fi" => 6.70,
+            "fr" => 5.12,
+            "de" => 5.14,
+            "he" => 4.45,
+            "it" => 5.05,
+            "ja" => 1.85,
+            "pl" => 5.12,
+            "pt" => 5.04,
+            "ru" => 5.36,
+            "sk" => 4.92,
+            "es" => 4.70,
+            "sv" => 4.61,
+            "tr" => 6.35,
+            _ => 4.33
+        };
     }
 
 }

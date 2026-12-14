@@ -282,7 +282,7 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
         if (existingActivity != null)
         {
             _logger.LogDebug("Updating Session {SessionId} with an existing Activity {ActivityId}", session.Id,  existingActivity.Id);
-            await UpdateExistingActivityAsync(existingActivity, progressDto, clientInfo, deviceId, chapterFormat, scope);
+            await UpdateExistingActivityAsync(existingActivity, progressDto, clientInfo, deviceId, chapterFormat, scope, context);
         }
         else
         {
@@ -301,7 +301,7 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
     }
 
     private async Task UpdateExistingActivityAsync(AppUserReadingSessionActivityData activity, ProgressDto progressDto, ClientInfoData? clientInfo,
-        int? deviceId, MangaFormat chapterFormat, IServiceScope scope)
+        int? deviceId, MangaFormat chapterFormat, IServiceScope scope, IDataContext context)
     {
         activity.PagesRead = progressDto.PageNum - activity.StartPage;
         activity.EndPage = progressDto.PageNum;
@@ -326,12 +326,12 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
 
         if (chapterFormat == MangaFormat.Epub && chapter != null && !string.IsNullOrEmpty(progressDto.BookScrollId))
         {
-            await UpdateEpubActivityAsync(activity, progressDto, chapter, cacheService, scope);
+            await UpdateEpubActivityAsync(activity, progressDto, chapter, cacheService, scope, context);
         }
     }
 
     private async Task UpdateEpubActivityAsync(AppUserReadingSessionActivityData activity, ProgressDto progressDto, Chapter chapter,
-        ICacheService cacheService, IServiceScope scope)
+        ICacheService cacheService, IServiceScope scope, IDataContext context)
     {
         var bookService = scope.ServiceProvider.GetRequiredService<IBookService>();
         var cachedFilePath = cacheService.GetCachedFile(chapter);
@@ -345,12 +345,18 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
         {
             try
             {
+                var language = await context.SeriesMetadata
+                    .Where(metadata => metadata.SeriesId == progressDto.SeriesId)
+                    .Select(metadata => metadata.Language)
+                    .FirstOrDefaultAsync() ?? string.Empty;
+
                 activity.WordsRead = await bookService.GetWordCountBetweenXPaths(
                     cachedFilePath,
                     activity.StartBookScrollId,
                     activity.StartPage,
                     progressDto.BookScrollId!,
-                    progressDto.PageNum
+                    progressDto.PageNum,
+                    language
                 );
             }
             catch (Exception ex)

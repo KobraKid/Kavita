@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -42,11 +42,8 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
     private readonly ChapterSortComparerDefaultLast _chapterSortComparerDefaultLast = ChapterSortComparerDefaultLast.Default;
     private readonly ChapterSortComparerDefaultFirst _chapterSortComparerForInChapterSorting = ChapterSortComparerDefaultFirst.Default;
 
-    private const float MinWordsPerHour = IReaderService.MinWordsPerHour;
-    private const float MaxWordsPerHour = IReaderService.MaxWordsPerHour;
     private const float MinPagesPerMinute = IReaderService.MinPagesPerMinute;
     private const float MaxPagesPerMinute = IReaderService.MaxPagesPerMinute;
-    public const float AvgWordsPerHour = IReaderService.AvgWordsPerHour;
     public const float AvgPagesPerMinute = IReaderService.AvgPagesPerMinute;
 
 
@@ -636,6 +633,7 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
         CancellationToken ct = default)
     {
         var series = await unitOfWork.SeriesRepository.GetSeriesDtoByIdAsync(seriesId, userId, ct);
+        var seriesMetadata = await unitOfWork.SeriesRepository.GetSeriesMetadataAsync(seriesId, ct);
         var chapter = await unitOfWork.ChapterRepository.GetChapterDtoAsync(chapterId, userId, ct);
         if (series == null || chapter == null)
             throw new KavitaException(await localizationService.TranslateAsync(userId, "generic-error"));
@@ -651,7 +649,7 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
                 .Where(kvp => kvp.Key > chapter.PagesRead)
                 .Sum(kvp => kvp.Value);
 
-            var wordsLeft = WordCountAnalyzerService.GetWordCount(toReadCharacters);
+            var wordsLeft = WordCountAnalyzerService.GetWordCount(toReadCharacters, seriesMetadata?.Language ?? "");
             return GetTimeEstimate(wordsLeft, 0, true);
         }
 
@@ -665,6 +663,7 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
     {
         // TODO: Pass down object instead of loading from DB
         var series = await unitOfWork.SeriesRepository.GetSeriesDtoByIdAsync(seriesId, userId, ct);
+        var seriesMetadata = await unitOfWork.SeriesRepository.GetSeriesMetadataAsync(seriesId, ct);
         var chapter = await unitOfWork.ChapterRepository.GetChapterDtoAsync(chapterId, userId, ct);
         if (series == null || chapter == null)
             throw new KavitaException(await localizationService.TranslateAsync(userId, "generic-error"));
@@ -682,7 +681,7 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
                 .Where(kvp => kvp.Key >= page && kvp.Key < chapter.PagesRead)
                 .Sum(kvp => kvp.Value);
 
-            var progressCount = WordCountAnalyzerService.GetWordCount(toReadCharacters);
+            var progressCount = WordCountAnalyzerService.GetWordCount(toReadCharacters, seriesMetadata?.Language ?? "");
             return GetTimeEstimate(progressCount, 0, true);
         }
 
@@ -690,19 +689,27 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
 
         return GetTimeEstimate(0, pagesRead, false);
     }
-
     public static HourEstimateRangeDto GetTimeEstimate(long wordCount, int pageCount, bool isEpub)
+    {
+        return GetTimeEstimate(wordCount, pageCount, isEpub, "");
+    }
+
+    public static HourEstimateRangeDto GetTimeEstimate(long wordCount, int pageCount, bool isEpub, string language)
     {
         if (isEpub)
         {
-            var minHours = Math.Max((int) Math.Round((wordCount / MinWordsPerHour)), 0);
-            var maxHours = Math.Max((int) Math.Round((wordCount / MaxWordsPerHour)), 0);
+            float minWordsPerHour = GetMinWordsPerHour(language);
+            float maxWordsPerHour = GetMaxWordsPerHour(language);
+            float avgWordsPerHour = (minWordsPerHour + maxWordsPerHour) / 2F;
+
+            var minHours = Math.Max((int) Math.Round((wordCount / minWordsPerHour)), 0);
+            var maxHours = Math.Max((int) Math.Round((wordCount / maxWordsPerHour)), 0);
 
             return new HourEstimateRangeDto
             {
                 MinHours = Math.Min(minHours, maxHours),
                 MaxHours = Math.Max(minHours, maxHours),
-                AvgHours = wordCount / AvgWordsPerHour,
+                AvgHours = wordCount / avgWordsPerHour,
                 WordCount = wordCount
             };
         }
@@ -716,6 +723,80 @@ public class ReaderService(IUnitOfWork unitOfWork, ILogger<ReaderService> logger
             MaxHours = Math.Max(minHoursPages, maxHoursPages),
             AvgHours = pageCount / AvgPagesPerMinute / 60F,
             PageCount = pageCount
+        };
+    }
+
+    /// <summary>
+    /// Minimum words per hour for the given language.
+    /// </summary>
+    /// <remarks>
+    /// Trauzettel-Klosinski, Susanne & Dietz, Klaus. (2012).
+    /// Standardized Assessment of Reading Performance: The New International Reading Speed Texts IReST.
+    /// Investigative Opthalmology & Visual Science. 53. 5452. 10.1167/iovs.11-8284.
+    ///
+    /// Table 2. Reading Speeds per Minute Expressed in Four Units for Each of 17 Languages
+    ///
+    /// This function uses values -2 standard deviations from the values in the Words/Min column,
+    /// multiplied by 60.
+    /// </remarks>
+    /// <param name="language">The language of the book</param>
+    /// <returns>The minimum words per hour a reader can likely read</returns>
+    public static float GetMinWordsPerHour(string language)
+    {
+        return language switch
+        {
+            "ar" => 5880,
+            "zh" => 7200,
+            "nl" => 8640,
+            "en" => 10680,
+            "fi" => 7500,
+            "fr" => 8580,
+            "de" => 8700,
+            "he" => 7740,
+            "it" => 7920,
+            "ja" => 7980,
+            "pl" => 7200,
+            "pt" => 7380,
+            "ru" => 7200,
+            "sk" => 7200,
+            "es" => 9720,
+            "sv" => 7860,
+            "tr" => 6960,
+            _ => 10680
+        };
+    }
+
+    /// <summary>
+    /// Maximum words per hour for the given language.
+    /// </summary>
+    /// <remarks>
+    /// See GetMinWordsPerHour for data source.
+    /// This function uses values +2 standard deviations from the values in the Words/Min column,
+    /// multiplied by 60.
+    /// <param name="language">The language of the book</param>
+    /// <returns>The maximum words per hour a reader can likely read</returns>
+    public static float GetMaxWordsPerHour(string language)
+    {
+        return language switch
+        {
+            "ar" => 10680,
+            "zh" => 11760,
+            "nl" => 15600,
+            "en" => 17880,
+            "fi" => 11820,
+            "fr" => 14820,
+            "de" => 12780,
+            "he" => 14700,
+            "it" => 14640,
+            "ja" => 15180,
+            "pl" => 12720,
+            "pt" => 14340,
+            "ru" => 14880,
+            "sk" => 14400,
+            "es" => 16440,
+            "sv" => 16020,
+            "tr" => 12960,
+            _ => 17880
         };
     }
 
